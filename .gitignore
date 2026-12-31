@@ -1,0 +1,7 @@
+groups.txt
+*.log
+*.config
+*.pdb
+.vs/
+bin/
+obj/
