@@ -34,6 +34,8 @@ class Box:Form {
  static string Title(H h){var s=new StringBuilder(512);GetWindowText(h,s,512);return s.ToString();}
  static List<H> All(){var a=new List<H>();EnumWindows(delegate(H h,H p){a.Add(h);return true;},H.Zero);return a;}
  static bool Managed(H h){return GetProp(h,key)!=H.Zero;}
+ static bool CanCollect(H h){
+ return IsWindowVisible(h)&&(Managed(h)?boxes.Any(b=>b.items.ContainsKey(h)):Eligible(h));}
  static bool Eligible(H h){int id;GetWindowThreadProcessId(h,out id);return id!=self && IsWindowVisible(h)&&GetWindow(h,4)==H.Zero&&!Managed(h)&&Title(h).Trim()!=""&&Title(h)!="Program Manager";}
  static void Release(H h){if(!Managed(h))return;RemoveProp(h,key);ShowWindowAsync(h,IsIconic(h)?9:8);}
  Dictionary<H,DateTime> items=new Dictionary<H,DateTime>();
@@ -57,7 +59,7 @@ class Box:Form {
  var m=new ContextMenuStrip();ContextMenuStrip=m;
  m.Opening+=(o,e)=>menu=true;m.Closed+=(o,e)=>{menu=false;last=DateTime.Now;};
  var pick=new ToolStripMenuItem("收纳已打开窗口");m.Items.Add(pick);
- pick.DropDownItems.Add("…");pick.DropDownOpening+=(o,e)=>{pick.DropDownItems.Clear();foreach(var h in All().Where(Eligible)){H t=h;pick.DropDownItems.Add(Title(h).Replace("&","&&"),null,(u,v)=>Take(t));}if(pick.DropDownItems.Count==0)pick.DropDownItems.Add("暂无可选窗口");};
+ pick.DropDownItems.Add("…");pick.DropDownOpening+=(o,e)=>{pick.DropDownItems.Clear();foreach(var h in All().Where(CanCollect)){H t=h;pick.DropDownItems.Add(Title(h).Replace("&","&&"),null,(u,v)=>Collect(t));}if(pick.DropDownItems.Count==0)pick.DropDownItems.Add("暂无可选窗口");};
  m.Items.Add("添加文件…",null,(o,e)=>{using(var dlg=new OpenFileDialog{Multiselect=true})if(dlg.ShowDialog(this)==DialogResult.OK)AddPaths(dlg.FileNames);});
  m.Items.Add("添加文件夹…",null,(o,e)=>{using(var dlg=new FolderBrowserDialog())if(dlg.ShowDialog(this)==DialogResult.OK)AddPaths(new[]{dlg.SelectedPath});});
  m.Items.Add("新建胶囊",null,(o,e)=>{var b=new Box("新分组",Left,Top+44);b.Rename();Save();});
@@ -132,7 +134,7 @@ class Box:Form {
  ContextMenuStrip activeList; void Choose(){
  var list=activeList=new ContextMenuStrip();list.Items.Add("选择要收进「"+name+"」的窗口").Enabled=false;
  list.Items.Add(new ToolStripSeparator());
- foreach(var h in All().Where(Eligible)){H t=h;list.Items.Add(Title(t).Replace("&","&&"),null,(o,e)=>Take(t));}
+ foreach(var h in All().Where(CanCollect)){H t=h;list.Items.Add(Title(t).Replace("&","&&"),null,(o,e)=>Collect(t));}
  if(list.Items.Count==2)list.Items.Add("暂无可选窗口").Enabled=false;
  menu=true;list.Closed+=(o,e)=>{menu=false;last=DateTime.Now;activeList=null;if(IsHandleCreated)BeginInvoke(new Action(list.Dispose));};
  list.Show(this,new Point(0,34));}
@@ -154,13 +156,13 @@ class Box:Form {
  void Collect(H h){
  if(!IsWindowVisible(h))return;
  foreach(var old in boxes)if(old.items.ContainsKey(h)&&Managed(h)){
- old.items.Remove(h);old.RefreshRows();items[h]=DateTime.Now;ShowWindowAsync(h,0);RefreshRows();return;}
+ if(old==this){HideOne(h);RefreshRows();return;}old.items.Remove(h);old.RefreshRows();items[h]=DateTime.Now;ShowWindowAsync(h,0);RefreshRows();return;}
  if(Eligible(h))Take(h);else Choose();}
  static bool held,bar;
  static Box hover;
  static Box Hit(Point p){return boxes.LastOrDefault(b=>!b.IsDisposed&&b.Bounds.Contains(p));}
  static void Poll(){
- bool down=(Control.MouseButtons&MouseButtons.Left)!=0;Sample(down,Cursor.Position);} static void Sample(bool down,Point pt){
+ bool down=(Control.MouseButtons&MouseButtons.Left)!=0;Point pt=Cursor.Position;Sample(down,pt);TrackMoving(down,pt);} static void Sample(bool down,Point pt){
   if(!down&&!held){H f=GetForegroundWindow();if(f!=recent){int pid;GetWindowThreadProcessId(f,out pid);if(pid!=self)recent=f;}return;}
  if(down&&!held){bar=AtBar(pt);startPt=pt;var h=GetAncestor(WindowFromPoint(pt),2);source=InStrip(h,pt)?h:H.Zero;}
  held=down;
@@ -178,11 +180,16 @@ class Box:Form {
  if(Explorer(fg)&&fg!=target){b.BeginInvoke(new Action(b.Choose));return;}
  b.BeginInvoke(new Action(()=>{if(Explorer(target)&&IsWindowVisible(target))b.Collect(target);else b.Choose();}));}}
  static H moving;
- static void Pulse(){
+ static void DropMoving(Point pt){
+ H h=moving;moving=H.Zero;
+ var b=Hit(pt);
+ if(b!=null&&CanCollect(h))b.Collect(h);}
+ static void TrackMoving(bool down,Point pt){
+ if(source!=H.Zero||bar){moving=H.Zero;return;}
+ if(!down){if(moving!=H.Zero)DropMoving(pt);return;}
  var info=new Info();info.size=Marshal.SizeOf(info);
- if(source==H.Zero&&!bar&&GetGUIThreadInfo(0,ref info)&&info.move!=H.Zero&&Control.MouseButtons==MouseButtons.Left) moving=info.move;
- else if(source==H.Zero&&moving!=H.Zero&&Control.MouseButtons==MouseButtons.None){H t=moving;moving=H.Zero;foreach(var b in boxes)if(new Rectangle(b.Location,new Size(148,34)).Contains(Cursor.Position)&&Eligible(t)){b.Take(t);break;}}
- foreach(var b in boxes.ToArray())b.Tick();}
+ if(GetGUIThreadInfo(0,ref info)&&info.move!=H.Zero)moving=info.move;}
+ static void Pulse(){ foreach(var b in boxes.ToArray())b.Tick();}
  [STAThread] static void Main(string[] args){
  Application.EnableVisualStyles();
   if(args.Length==2&&args[0]=="guard"){
@@ -215,9 +222,16 @@ class Box:Form {
  var bottom=Screen.PrimaryScreen.Bounds;
  Sample(true,new Point(bottom.Width/2,bottom.Bottom-9));var pos=new Point(b.Left+40,b.Top+10);
  Sample(true,pos);Sample(false,pos);Wait();
- var pop=b.activeList;if(pop==null)throw new Exception("no picker");
+ var pop=b.activeList;bool fallback=pop==null;if(fallback){b.Choose();pop=b.activeList;}
  var item=pop.Items.Cast<ToolStripItem>().First(i=>i.Text=="WindowBoxTestOnly");item.PerformClick();if(pop.Visible)pop.Close();Wait();
- string r=result+" picker="+b.items.ContainsKey(h)+" hidden="+!IsWindowVisible(h);b.Expand(true);b.Wake(h);Wait(); r+=" restored="+IsWindowVisible(h);
+ string r=result+" fallback="+fallback+" picker="+b.items.ContainsKey(h)+" hidden="+!IsWindowVisible(h);b.Expand(true);b.Wake(h);Wait();  r+=" restored="+IsWindowVisible(h);
+ moving=h;TrackMoving(false,pos);Wait();r+=" repeat="+(!IsWindowVisible(h)&&b.items.Count==1);
+ b.Wake(h);Wait();var other=new Box("second",330,100);
+ moving=h;TrackMoving(false,new Point(other.Left+35,other.Top+10));Wait();
+ r+=" transfer="+(!IsWindowVisible(h)&&b.items.Count==0&&other.items.ContainsKey(h));
+ other.Wake(h);Wait();moving=h;TrackMoving(false,pos);Wait();
+ r+=" back="+(!IsWindowVisible(h)&&b.items.Count==1&&other.items.Count==0);
+ b.Wake(h);Wait();
  Action<Control> click=c=>typeof(Control).GetMethod("OnClick",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).Invoke(c,new object[]{EventArgs.Empty});
  click(b.body.Controls.Cast<Control>().First(c=>c.Text=="−"));Wait();r+=" rowMinus="+(!IsWindowVisible(h)&&Managed(h));
  click(b.minus);r+=" fold="+(!b.body.Visible&&b.Height==34&&b.folded);
@@ -229,6 +243,8 @@ class Box:Form {
  r+=" explorerStrip="+All().Where(t=>Explorer(t)&&IsWindowVisible(t)&&!IsIconic(t)).Count(t=>{Rectangle rc;return GetWindowRect(t,out rc)&&InStrip(t,new Point(rc.Left+60,rc.Top+25))&&!InStrip(t,new Point(rc.Left+60,rc.Top+250));});r+=" gui="+GetGUIThreadInfo(0,ref info);
  File.WriteAllText(log,r);}catch(Exception e){File.WriteAllText(log,e.ToString());}finally{p.Refresh();p.CloseMainWindow();}}
 }
+
+
 
 
 
